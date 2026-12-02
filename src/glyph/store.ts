@@ -6,7 +6,7 @@ import { emptyOutline, type GlyphOutline, type StrokeCap, type VectorObject } fr
 import type { ToolId } from "@/types/tool";
 import type { BrushSettings, BrushType } from "@/types/brush";
 import { buildDefaultGlyphs, ensureSpaceGlyph, ensureDefaultGlyphSlots } from "./defaultGlyphs";
-import { DRAW_CHAR, emptyDrawGlyph, makeDrawGlyph, withoutDrawGlyph } from "./drawMode";
+import { DRAW_CHAR, emptyDrawGlyph, familyWithoutDrawGlyph, makeDrawGlyph, normalizeDrawOutline, withoutDrawGlyph } from "./drawMode";
 import { GRID_SIZE_MAX, GRID_SIZE_MIN, normalizeGridShape, type GridShape } from "@/editor/gridGeometry";
 import { cloneGlyphMap, emptyStyleGlyphsFrom, familyFromRegular, newCustomFamilyGlyphs } from "./family";
 import { generateBoldFromRegular, generateItalicFromRegular, generateCustomFromRegular, type FamilyGenerationResult } from "./autoGenerate";
@@ -571,6 +571,8 @@ interface AppState {
   setAutoSpacingEnabled: (enabled: boolean) => void;
   commitOutline: (char: string, outline: GlyphOutline, opts?: { skipAutoSpacing?: boolean }) => void;
   setLiveOutline: (outline: GlyphOutline | null) => void;
+  /** Commits any pending `liveOutline` into `glyphs` (when not mid-pen-contour) before explicit save/export actions. */
+  flushLiveOutline: () => void;
   /** Bracket a continuous edit (slider drag, held arrow key, numeric typing):
    *  every glyph commit until endGlyphEdit() collapses into ONE undo step. */
   beginGlyphEdit: () => void;
@@ -653,7 +655,7 @@ interface AppState {
   // history / persistence
   undo: () => void;
   redo: () => void;
-  hydrate: (patch: { glyphs?: GlyphMap; glyphsByStyle?: Partial<GlyphFamily>; fontStyle?: FontStyle; customFamilies?: CustomFamily[]; fontName?: string; fontInfo?: Partial<FontInfo>; exportInfo?: ExportInfoDraft; projectFileName?: string; metrics?: Partial<FontMetrics>; kerningPairs?: KerningPairs; kerningManual?: KerningManualFlags; kerningOverridesByStyle?: KerningOverridesByStyle; kerningOverrideManualByStyle?: KerningOverrideManualByStyle; wordSpacingOverridesByStyle?: WordSpacingOverridesByStyle; featureConfig?: FeatureBuilderConfig; kerningReviewed?: Record<string, true>; activeChar?: string; gridSize?: number; gridShape?: GridShape; showGrid?: boolean; showGuides?: boolean; snapEnabled?: boolean; ghost?: Partial<GhostSettings>; brush?: BrushSettings }) => void;
+  hydrate: (patch: { glyphs?: GlyphMap; glyphsByStyle?: Partial<GlyphFamily>; fontStyle?: FontStyle; customFamilies?: CustomFamily[]; fontName?: string; fontInfo?: Partial<FontInfo>; exportInfo?: ExportInfoDraft; projectFileName?: string; metrics?: Partial<FontMetrics>; kerningPairs?: KerningPairs; kerningManual?: KerningManualFlags; kerningOverridesByStyle?: KerningOverridesByStyle; kerningOverrideManualByStyle?: KerningOverrideManualByStyle; wordSpacingOverridesByStyle?: WordSpacingOverridesByStyle; featureConfig?: FeatureBuilderConfig; kerningReviewed?: Record<string, true>; activeChar?: string; editorMode?: EditorMode; drawOutline?: GlyphOutline; drawTargetChar?: string | null; drawClearAfterApply?: boolean; gridSize?: number; gridShape?: GridShape; showGrid?: boolean; showGuides?: boolean; snapEnabled?: boolean; ghost?: Partial<GhostSettings>; brush?: BrushSettings }) => void;
 
   // kerning
   setKerningPair: (left: string, right: string, value: number) => void;
@@ -1110,10 +1112,13 @@ export const useAppStore = create<AppState>()((set, get) => {
    * other than the one currently open in the main editor. */
   function commitStyleGlyphs(style: FontStyle, nextGlyphs: GlyphMap) {
     const state = get();
-    const nextFamily: GlyphFamily = { ...state.glyphsByStyle, [style]: nextGlyphs };
+    const cleanNext = withoutDrawGlyph(nextGlyphs);
+    const activeScratch = state.editorMode === "draw" && state.fontStyle === style ? state.glyphs[DRAW_CHAR] : undefined;
+    const effectiveNext: GlyphMap = activeScratch ? { ...cleanNext, [DRAW_CHAR]: activeScratch } : cleanNext;
+    const nextFamily: GlyphFamily = { ...state.glyphsByStyle, [style]: effectiveNext };
     set({
       glyphsByStyle: nextFamily,
-      glyphs: state.fontStyle === style ? nextGlyphs : state.glyphs,
+      glyphs: state.fontStyle === style ? effectiveNext : state.glyphs,
       past: [
         ...state.past,
         {
@@ -1136,10 +1141,13 @@ export const useAppStore = create<AppState>()((set, get) => {
   ): FamilyGenerationResult {
     if (result.glyphs === get().glyphsByStyle[targetStyle]) return result;
     const state = get();
-    const nextFamily: GlyphFamily = { ...state.glyphsByStyle, [targetStyle]: result.glyphs };
+    const cleanResult = withoutDrawGlyph(result.glyphs);
+    const activeScratch = state.editorMode === "draw" && state.fontStyle === targetStyle ? state.glyphs[DRAW_CHAR] : undefined;
+    const effectiveGlyphs: GlyphMap = activeScratch ? { ...cleanResult, [DRAW_CHAR]: activeScratch } : cleanResult;
+    const nextFamily: GlyphFamily = { ...state.glyphsByStyle, [targetStyle]: effectiveGlyphs };
     set({
       glyphsByStyle: nextFamily,
-      glyphs: state.fontStyle === targetStyle ? result.glyphs : state.glyphs,
+      glyphs: state.fontStyle === targetStyle ? effectiveGlyphs : state.glyphs,
       past: [
         ...state.past,
         {
@@ -1401,12 +1409,15 @@ export const useAppStore = create<AppState>()((set, get) => {
     setExportInfo: (draft) => set({ exportInfo: draft }),
     setProjectFileName: (name) => set({ projectFileName: name }),
     newProject: () => {
+      fontNameEditSnapshot = null;
+      glyphEditBracket = null;
       const name = "Untitled Font";
       const regular = buildDefaultGlyphs();
       const family = familyFromRegular(regular);
       set({
         fontName: name,
         fontInfo: defaultFontInfo(name),
+        exportInfo: undefined,
         projectFileName: `${name}.fs`,
         metrics: { ...DEFAULT_METRICS },
         glyphs: regular,
@@ -1414,6 +1425,11 @@ export const useAppStore = create<AppState>()((set, get) => {
         fontStyle: "regular",
         customFamilies: defaultCustomFamilies(),
         activeChar: "A",
+        editorMode: "single",
+        drawStash: null,
+        drawOutline: emptyOutline(),
+        drawTargetChar: null,
+        drawApplied: null,
         kerningPairs: {},
         kerningManual: {},
         kerningOverridesByStyle: {},
@@ -1827,10 +1843,11 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     generateFromRegular: () => {
       if (!requirePro("family")) return;
+      if (get().editorMode === "draw") get().setEditorMode("single");
       finalizeLive();
       const state = get();
       if (state.fontStyle === "regular") return;
-      const generated = cloneGlyphMap(state.glyphsByStyle.regular);
+      const generated = cloneGlyphMap(withoutDrawGlyph(state.glyphsByStyle.regular));
       const nextActiveChar = generated[state.activeChar]
         ? state.activeChar
         : Object.keys(generated)[0] ?? state.activeChar;
@@ -1858,7 +1875,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       const state = get();
       return commitFamilyGeneration(
         "bold",
-        generateBoldFromRegular(state.glyphsByStyle.regular, state.glyphsByStyle.bold, amount, replaceExisting)
+        generateBoldFromRegular(withoutDrawGlyph(state.glyphsByStyle.regular), withoutDrawGlyph(state.glyphsByStyle.bold), amount, replaceExisting)
       );
     },
 
@@ -1870,7 +1887,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       const state = get();
       return commitFamilyGeneration(
         "italic",
-        generateItalicFromRegular(state.glyphsByStyle.regular, state.glyphsByStyle.italic, angle, replaceExisting)
+        generateItalicFromRegular(withoutDrawGlyph(state.glyphsByStyle.regular), withoutDrawGlyph(state.glyphsByStyle.italic), angle, replaceExisting)
       );
     },
 
@@ -1884,19 +1901,20 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (!target) return { glyphs: {}, generated: 0, replaced: 0, preserved: 0, skippedRegular: 0 };
       return commitFamilyGeneration(
         id,
-        generateCustomFromRegular(state.glyphsByStyle.regular, target, boldAmount, italicAngle, replaceExisting)
+        generateCustomFromRegular(withoutDrawGlyph(state.glyphsByStyle.regular), withoutDrawGlyph(target), boldAmount, italicAngle, replaceExisting)
       );
     },
 
     addCustomFamily: (name) => {
       if (!requirePro("family")) return null;
-      const state = get();
       const trimmed = name.trim();
       if (!trimmed) return null;
-      if (state.customFamilies.length >= MAX_CUSTOM_FAMILIES) return null;
+      if (get().customFamilies.length >= MAX_CUSTOM_FAMILIES) return null;
+      if (get().editorMode === "draw") get().setEditorMode("single");
       finalizeLive();
+      const state = get();
       const id = shortId("family");
-      const glyphs = newCustomFamilyGlyphs(state.glyphsByStyle.regular);
+      const glyphs = newCustomFamilyGlyphs(withoutDrawGlyph(state.glyphsByStyle.regular));
       const nextFamilies = [...state.customFamilies, { id, name: trimmed }];
       const nextGlyphsByStyle: GlyphFamily = { ...state.glyphsByStyle, [id]: glyphs };
       commitPatch({
@@ -1919,8 +1937,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     removeCustomFamily: (id) => {
+      if (!get().customFamilies.some((f) => f.id === id)) return;
+      if (get().fontStyle === id && get().editorMode === "draw") get().setEditorMode("single");
       const state = get();
-      if (!state.customFamilies.some((f) => f.id === id)) return;
       const nextFamilies = state.customFamilies.filter((f) => f.id !== id);
       const nextGlyphsByStyle = { ...state.glyphsByStyle };
       delete nextGlyphsByStyle[id];
@@ -2141,6 +2160,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     setLiveOutline: (outline) => set({ liveOutline: outline }),
+    flushLiveOutline: () => {
+      if (!get().drawingContourId) finalizeLive();
+    },
 
     beginGlyphEdit: () => {
       if (!glyphEditBracket) glyphEditBracket = { pushed: false, style: get().fontStyle };
@@ -2698,12 +2720,22 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     hydrate: (patch) => {
-      // Loading a project replaces every glyph map; close Drawing Mode first
-      // so its scratch glyph and parked history don't outlive them.
-      if (get().editorMode === "draw") get().setEditorMode("single");
+      fontNameEditSnapshot = null;
+      glyphEditBracket = null;
       set((s) => {
-        const incomingRegular = patch.glyphsByStyle?.regular ?? patch.glyphs;
-        const explicitStyles = patch.glyphsByStyle ?? {};
+        const rawIncomingRegular = patch.glyphsByStyle?.regular ?? patch.glyphs;
+        const isFullProjectLoad = Boolean(rawIncomingRegular);
+        // Rescue any legacy scratch glyph if an external snapshot ever stored DRAW_CHAR inside glyphs.
+        const rescuedDrawOutline =
+          rawIncomingRegular?.[DRAW_CHAR]?.outline ??
+          (patch.glyphsByStyle
+            ? Object.values(patch.glyphsByStyle).find((m) => m && DRAW_CHAR in m)?.[DRAW_CHAR]?.outline
+            : undefined);
+        const incomingRegular = rawIncomingRegular ? withoutDrawGlyph(rawIncomingRegular) : undefined;
+        const explicitStyles: Partial<GlyphFamily> = patch.glyphsByStyle
+          ? (familyWithoutDrawGlyph(patch.glyphsByStyle as Record<string, GlyphMap>) as Partial<GlyphFamily>)
+          : {};
+        const currentCleanFamily = familyWithoutDrawGlyph(s.glyphsByStyle);
         // Only synthesize empty Bold/Italic when the incoming project lacks them.
         const fallbackFamily: GlyphFamily = incomingRegular
           ? {
@@ -2711,7 +2743,7 @@ export const useAppStore = create<AppState>()((set, get) => {
               bold: explicitStyles.bold ?? emptyStyleGlyphsFrom(incomingRegular),
               italic: explicitStyles.italic ?? emptyStyleGlyphsFrom(incomingRegular),
             }
-          : s.glyphsByStyle;
+          : currentCleanFamily;
         // Spread explicitStyles last so any custom-family keys it carries
         // (ids beyond regular/bold/italic) come through untouched, exactly
         // like the three built-ins already did.
@@ -2726,7 +2758,9 @@ export const useAppStore = create<AppState>()((set, get) => {
           patch.customFamilies ?? (incomingRegular ? [] : s.customFamilies),
           family
         );
-        const style: FontStyle = patch.fontStyle ?? (incomingRegular ? "regular" : s.fontStyle);
+        const style: FontStyle = patch.fontStyle && family[patch.fontStyle]
+          ? patch.fontStyle
+          : (incomingRegular ? "regular" : s.fontStyle);
         // Migration: older autosaves/.fs files/imported fonts may predate
         // the default space glyph (or a genuinely space-less imported
         // font). Backfill it per style so every style's glyph map is
@@ -2743,30 +2777,64 @@ export const useAppStore = create<AppState>()((set, get) => {
             ensureDefaultGlyphSlots(ensureSpaceGlyph(glyphs, unitsPerEm), unitsPerEm),
           ])
         ) as GlyphFamily;
-        const activeGlyphs = familyWithSpace[style];
-        const activeChar = patch.activeChar && activeGlyphs[patch.activeChar]
-          ? patch.activeChar
-          : activeGlyphs[s.activeChar]
-            ? s.activeChar
-            : Object.keys(activeGlyphs)[0] ?? s.activeChar;
-        return {
-          glyphs: activeGlyphs,
-          glyphsByStyle: familyWithSpace,
+        const cleanActiveGlyphs = familyWithSpace[style] ?? familyWithSpace.regular;
+        const prevBaseChar = s.drawStash ? s.drawStash.activeChar : s.activeChar;
+        const baseActiveChar =
+          patch.activeChar && patch.activeChar !== DRAW_CHAR && cleanActiveGlyphs[patch.activeChar]
+            ? patch.activeChar
+            : prevBaseChar !== DRAW_CHAR && cleanActiveGlyphs[prevBaseChar]
+              ? prevBaseChar
+              : Object.keys(cleanActiveGlyphs)[0] ?? "A";
+
+        const parsedDrawOutline =
+          normalizeDrawOutline(patch.drawOutline) ??
+          normalizeDrawOutline(rescuedDrawOutline) ??
+          (isFullProjectLoad ? emptyOutline() : s.drawOutline);
+
+        const targetEditorMode: EditorMode =
+          patch.editorMode === "draw" || patch.editorMode === "multi" || patch.editorMode === "single"
+            ? patch.editorMode
+            : isFullProjectLoad
+              ? "single"
+              : s.editorMode === "draw"
+                ? "single"
+                : s.editorMode;
+
+        const nextDrawTargetChar =
+          patch.drawTargetChar !== undefined
+            ? (patch.drawTargetChar && patch.drawTargetChar !== DRAW_CHAR && cleanActiveGlyphs[patch.drawTargetChar]
+                ? patch.drawTargetChar
+                : null)
+            : isFullProjectLoad
+              ? null
+              : s.drawTargetChar;
+
+        const nextDrawClearAfterApply =
+          typeof patch.drawClearAfterApply === "boolean"
+            ? patch.drawClearAfterApply
+            : s.drawClearAfterApply;
+
+        const nextMetrics = patch.metrics
+          ? { ...s.metrics, ...patch.metrics, baseline: patch.metrics.baseline ?? s.metrics.baseline ?? 0 }
+          : s.metrics;
+        const nextKerningPairs = patch.kerningPairs ?? s.kerningPairs;
+        const nextKerningManual = patch.kerningManual ?? s.kerningManual;
+
+        const sharedHydrated: Partial<AppState> = {
           fontStyle: style,
           customFamilies,
           fontName: patch.fontName ?? s.fontName,
           fontInfo: patch.fontInfo ? { ...s.fontInfo, ...patch.fontInfo } : s.fontInfo,
           exportInfo: patch.exportInfo ?? (incomingRegular ? undefined : s.exportInfo),
           projectFileName: patch.projectFileName ?? s.projectFileName,
-          metrics: patch.metrics ? { ...s.metrics, ...patch.metrics, baseline: patch.metrics.baseline ?? s.metrics.baseline ?? 0 } : s.metrics,
-          kerningPairs: patch.kerningPairs ?? s.kerningPairs,
-          kerningManual: patch.kerningManual ?? s.kerningManual,
+          metrics: nextMetrics,
+          kerningPairs: nextKerningPairs,
+          kerningManual: nextKerningManual,
           kerningOverridesByStyle: patch.kerningOverridesByStyle ?? (incomingRegular ? {} : s.kerningOverridesByStyle),
           kerningOverrideManualByStyle: patch.kerningOverrideManualByStyle ?? (incomingRegular ? {} : s.kerningOverrideManualByStyle),
           wordSpacingOverridesByStyle: patch.wordSpacingOverridesByStyle ?? (incomingRegular ? {} : s.wordSpacingOverridesByStyle),
           featureConfig: patch.featureConfig ?? (incomingRegular ? emptyFeatureConfig() : s.featureConfig),
           kerningReviewed: patch.kerningReviewed ?? (incomingRegular ? {} : s.kerningReviewed),
-          activeChar,
           gridSize: patch.gridSize ?? s.gridSize,
           gridShape: patch.gridShape ? normalizeGridShape(patch.gridShape) : s.gridShape,
           showGrid: patch.showGrid ?? s.showGrid,
@@ -2795,6 +2863,51 @@ export const useAppStore = create<AppState>()((set, get) => {
           glyphMetricFocus: null,
           past: [],
           future: [],
+        };
+
+        if (targetEditorMode === "draw") {
+          const scratch = parsedDrawOutline.objects.length
+            ? makeDrawGlyph(parsedDrawOutline, unitsPerEm)
+            : emptyDrawGlyph(unitsPerEm);
+          const drawGlyphs: GlyphMap = { ...cleanActiveGlyphs, [DRAW_CHAR]: scratch };
+          const drawFamily: GlyphFamily = { ...familyWithSpace, [style]: drawGlyphs };
+          return {
+            ...sharedHydrated,
+            editorMode: "draw" as EditorMode,
+            drawStash: {
+              past: [],
+              future: [],
+              activeChar: baseActiveChar,
+              baseGlyphs: cleanActiveGlyphs,
+              metrics: nextMetrics,
+              kerningPairs: nextKerningPairs,
+              kerningManual: nextKerningManual,
+            },
+            drawOutline: parsedDrawOutline,
+            drawTargetChar: nextDrawTargetChar,
+            drawClearAfterApply: nextDrawClearAfterApply,
+            drawApplied: null,
+            glyphs: drawGlyphs,
+            glyphsByStyle: drawFamily,
+            activeChar: DRAW_CHAR,
+            tool: s.tool === "home" ? "select" : s.tool,
+            fitNonce: s.fitNonce + 1,
+          };
+        }
+
+        return {
+          ...sharedHydrated,
+          editorMode: targetEditorMode,
+          drawStash: null,
+          drawOutline: parsedDrawOutline,
+          drawTargetChar: nextDrawTargetChar,
+          drawClearAfterApply: nextDrawClearAfterApply,
+          drawApplied: null,
+          glyphs: cleanActiveGlyphs,
+          glyphsByStyle: familyWithSpace,
+          activeChar: baseActiveChar,
+          fitNonce: s.fitNonce + 1,
+          multiFitNonce: targetEditorMode === "multi" ? s.multiFitNonce + 1 : s.multiFitNonce,
         };
       });
     },

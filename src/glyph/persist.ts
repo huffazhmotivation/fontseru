@@ -1,5 +1,7 @@
-import { familyWithoutDrawGlyph } from "./drawMode";
+import { familyWithoutDrawGlyph, normalizeDrawOutline } from "./drawMode";
 import type { CustomFamily, FontStyle, GlyphFamily, GlyphMap } from "@/types/glyph";
+import type { GlyphOutline } from "@/types/geometry";
+import type { EditorMode } from "@/types/glyphView";
 import type { KerningPairs, KerningManualFlags, KerningOverridesByStyle, KerningOverrideManualByStyle, WordSpacingOverridesByStyle } from "@/types/kerning";
 import type { ExportInfoDraft, FontInfo, FontMetrics } from "@/types/font";
 import type { FeatureBuilderConfig } from "@/types/opentypeFeatures";
@@ -51,6 +53,11 @@ interface ProjectSnapshot {
   /** Raw Export-dialog form saved via "Save Info". Optional so older saved
    * snapshots without this field still load fine. */
   exportInfo?: ExportInfoDraft;
+  activeChar?: string;
+  editorMode?: EditorMode;
+  drawOutline?: GlyphOutline;
+  drawTargetChar?: string | null;
+  drawClearAfterApply?: boolean;
 }
 
 /** Marker on the metadata record of the split layout. */
@@ -77,6 +84,30 @@ const KERN_KEY = "kern";
 const KERN_FIELDS = ["kerningPairs", "kerningManual", "kerningOverridesByStyle", "kerningOverrideManualByStyle"] as const;
 type KernRecord = Pick<ProjectSnapshot, (typeof KERN_FIELDS)[number]>;
 let lastKern: Partial<Record<(typeof KERN_FIELDS)[number], unknown>> | null = null;
+
+/**
+ * Drawing Mode state lives in its own lightweight record so rapid sketching on
+ * the Drawing canvas writes only that single record instead of rewriting font
+ * metadata on every stroke.
+ */
+const DRAW_KEY = "draw";
+const DRAW_FIELDS = ["drawOutline", "editorMode", "drawTargetChar", "drawClearAfterApply"] as const;
+type DrawRecord = Pick<ProjectSnapshot, (typeof DRAW_FIELDS)[number]>;
+let lastDraw: Partial<Record<(typeof DRAW_FIELDS)[number], unknown>> | null = null;
+
+const META_REF_FIELDS = [
+  "fontStyle",
+  "customFamilies",
+  "fontName",
+  "fontInfo",
+  "metrics",
+  "wordSpacingOverridesByStyle",
+  "featureConfig",
+  "kerningReviewed",
+  "exportInfo",
+  "activeChar",
+] as const;
+let lastMetaRefs: Partial<Record<(typeof META_REF_FIELDS)[number], unknown>> | null = null;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -129,6 +160,7 @@ export async function loadProject(): Promise<ProjectSnapshot | null> {
       const store = tx.objectStore(STORE);
       const metaReq = store.get(KEY);
       const kernReq = store.get(KERN_KEY);
+      const drawReq = store.get(DRAW_KEY);
       let keys: IDBValidKey[] = [];
       let values: unknown[] = [];
       const keysReq = store.getAllKeys(GLYPH_RANGE);
@@ -141,9 +173,16 @@ export async function loadProject(): Promise<ProjectSnapshot | null> {
         // Kerning stored in its own record wins over (older) copies in the metadata.
         const kern = kernReq.result as KernRecord | undefined;
         if (kern) Object.assign(meta, kern);
-        // Unknown what the stored kerning record holds relative to the store's
-        // objects after hydrate → the first save rewrites it, later ones diff.
+        const draw = drawReq.result as DrawRecord | undefined;
+        if (draw) {
+          Object.assign(meta, draw);
+          if ("drawOutline" in meta) meta.drawOutline = normalizeDrawOutline(meta.drawOutline);
+        }
+        // Unknown what the stored kerning/draw records hold relative to the store's
+        // objects after hydrate → the first save rewrites them, later ones diff.
         lastKern = null;
+        lastDraw = null;
+        lastMetaRefs = null;
         if (!meta.split) {
           // Legacy single-record layout: there are no glyph records yet, so
           // the diff baseline must stay unknown (null) — the next save then
@@ -196,48 +235,108 @@ export function saveProject(snapshot: ProjectSnapshot): Promise<void> {
 async function writeProject(snapshot: ProjectSnapshot): Promise<void> {
   try {
     const db = await openDB();
-    // The Drawing Mode scratch sketch must never reach disk.
+    // Drawing Mode scratch sketch is persisted in DRAW_KEY rather than glyph records.
     const byStyle = familyWithoutDrawGlyph((snapshot.glyphsByStyle ?? { regular: snapshot.glyphs }) as unknown as Record<string, GlyphMap>);
     const { glyphs: _g, glyphsByStyle: _gs, ...restAll } = snapshot;
     void _g; void _gs;
-    const rest: Omit<typeof restAll, (typeof KERN_FIELDS)[number]> = { ...restAll };
+    const rest: Omit<typeof restAll, (typeof KERN_FIELDS)[number] | (typeof DRAW_FIELDS)[number]> = { ...restAll };
     for (const f of KERN_FIELDS) delete (rest as Record<string, unknown>)[f];
+    for (const f of DRAW_FIELDS) delete (rest as Record<string, unknown>)[f];
     const kernRecord: KernRecord = {};
     for (const f of KERN_FIELDS) (kernRecord as Record<string, unknown>)[f] = restAll[f];
     const kernChanged = !lastKern || KERN_FIELDS.some((f) => lastKern![f] !== restAll[f]);
-    const glyphIndex: Record<string, string[]> = {};
-    for (const [style, map] of Object.entries(byStyle)) glyphIndex[style] = Object.keys(map);
-    const meta: SplitMeta = { ...rest, split: SPLIT_VERSION, glyphIndex };
+    const drawRecord: DrawRecord = {
+      drawOutline: restAll.drawOutline && restAll.drawOutline.objects.length > 0 ? restAll.drawOutline : undefined,
+      editorMode: restAll.editorMode,
+      drawTargetChar: restAll.drawTargetChar ?? null,
+      drawClearAfterApply: restAll.drawClearAfterApply,
+    };
+    const drawChanged = !lastDraw || DRAW_FIELDS.some((f) => lastDraw![f] !== drawRecord[f]);
 
     const baseline = lastSaved;
+    const glyphWrites: Array<[string, unknown]> = [];
+    const glyphDeletes: string[] = [];
+    let glyphKeysChanged = !baseline || Object.keys(byStyle).length !== baseline.size;
+
+    for (const [style, map] of Object.entries(byStyle)) {
+      const before = baseline?.get(style);
+      if (!before) glyphKeysChanged = true;
+      let count = 0;
+      for (const [ch, glyph] of Object.entries(map)) {
+        count++;
+        if (before && before.has(ch)) {
+          if (before.get(ch) === glyph) continue; // unchanged
+        } else {
+          glyphKeysChanged = true;
+        }
+        glyphWrites.push([glyphKey(style, ch), glyph]);
+      }
+      if (before && count !== before.size) glyphKeysChanged = true;
+    }
+    if (baseline) {
+      for (const [style, before] of baseline) {
+        const now = byStyle[style];
+        for (const ch of before.keys()) {
+          if (!now || !(ch in now)) {
+            glyphKeysChanged = true;
+            glyphDeletes.push(glyphKey(style, ch));
+          }
+        }
+      }
+    }
+
+    const metaChanged =
+      !baseline ||
+      glyphKeysChanged ||
+      !lastMetaRefs ||
+      META_REF_FIELDS.some((f) => lastMetaRefs![f] !== restAll[f]);
+
+    if (!metaChanged && !kernChanged && !drawChanged && glyphWrites.length === 0 && glyphDeletes.length === 0) {
+      return;
+    }
+
+    let meta: SplitMeta | null = null;
+    if (metaChanged) {
+      const glyphIndex: Record<string, string[]> = {};
+      for (const [style, map] of Object.entries(byStyle)) glyphIndex[style] = Object.keys(map);
+      meta = { ...rest, split: SPLIT_VERSION, glyphIndex };
+    }
+
     const ok = await new Promise<boolean>((resolve) => {
       const tx = db.transaction(STORE, "readwrite");
       const store = tx.objectStore(STORE);
       // Unknown baseline (first save this session, or the stored project
       // is in the old layout): clear every glyph record and rewrite all.
       if (!baseline) store.delete(GLYPH_RANGE);
-      for (const [style, map] of Object.entries(byStyle)) {
-        const before = baseline?.get(style);
-        for (const [ch, glyph] of Object.entries(map)) {
-          if (before && before.get(ch) === glyph) continue; // unchanged
-          store.put(glyph, glyphKey(style, ch));
-        }
-      }
-      if (baseline) {
-        for (const [style, before] of baseline) {
-          const now = byStyle[style];
-          for (const ch of before.keys()) if (!now || !(ch in now)) store.delete(glyphKey(style, ch));
-        }
-      }
-      store.put(meta, KEY);
+      for (const [key, glyph] of glyphWrites) store.put(glyph, key);
+      for (const key of glyphDeletes) store.delete(key);
+      if (meta) store.put(meta, KEY);
       if (kernChanged) store.put(kernRecord, KERN_KEY);
+      if (drawChanged) store.put(drawRecord, DRAW_KEY);
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
       tx.onabort = () => resolve(false);
     });
     if (ok) {
-      rememberSaved(byStyle);
-      if (kernChanged) lastKern = { kerningPairs: restAll.kerningPairs, kerningManual: restAll.kerningManual, kerningOverridesByStyle: restAll.kerningOverridesByStyle, kerningOverrideManualByStyle: restAll.kerningOverrideManualByStyle };
+      if (!baseline || glyphWrites.length > 0 || glyphDeletes.length > 0 || glyphKeysChanged) {
+        rememberSaved(byStyle);
+      }
+      if (metaChanged) {
+        const nextRefs: Partial<Record<(typeof META_REF_FIELDS)[number], unknown>> = {};
+        for (const f of META_REF_FIELDS) nextRefs[f] = restAll[f];
+        lastMetaRefs = nextRefs;
+      }
+      if (kernChanged) {
+        lastKern = {
+          kerningPairs: restAll.kerningPairs,
+          kerningManual: restAll.kerningManual,
+          kerningOverridesByStyle: restAll.kerningOverridesByStyle,
+          kerningOverrideManualByStyle: restAll.kerningOverrideManualByStyle,
+        };
+      }
+      if (drawChanged) {
+        lastDraw = { ...drawRecord };
+      }
     }
   } catch {
     /* storage unavailable — editing still works in-session */

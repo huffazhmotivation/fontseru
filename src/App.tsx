@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { useAppStore } from "@/glyph/store";
+import { resolveSnapshotDrawOutline, resolveSnapshotGlyphsByStyle } from "@/glyph/drawMode";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { loadProject, saveProject } from "@/glyph/persist";
 import { TopBar } from "@/components/TopBar";
@@ -171,6 +172,11 @@ export default function App() {
         wordSpacingOverridesByStyle: snap.wordSpacingOverridesByStyle,
         featureConfig: snap.featureConfig,
         kerningReviewed: snap.kerningReviewed,
+        activeChar: snap.activeChar,
+        editorMode: snap.editorMode,
+        drawOutline: snap.drawOutline,
+        drawTargetChar: snap.drawTargetChar,
+        drawClearAfterApply: snap.drawClearAfterApply,
       });
       hydratedRef.current = true;
     });
@@ -188,9 +194,11 @@ export default function App() {
       dirty = false;
       if (saveTimer.current) clearTimeout(saveTimer.current);
       const state = useAppStore.getState();
+      const glyphsByStyle = resolveSnapshotGlyphsByStyle(state);
+      const drawOutline = resolveSnapshotDrawOutline(state);
       saveProject({
-        glyphs: state.glyphsByStyle.regular,
-        glyphsByStyle: state.glyphsByStyle,
+        glyphs: glyphsByStyle.regular,
+        glyphsByStyle,
         fontStyle: state.fontStyle,
         customFamilies: state.customFamilies,
         fontName: state.fontName,
@@ -204,6 +212,11 @@ export default function App() {
         wordSpacingOverridesByStyle: state.wordSpacingOverridesByStyle,
         featureConfig: state.featureConfig,
         kerningReviewed: state.kerningReviewed,
+        activeChar: state.drawStash ? state.drawStash.activeChar : state.activeChar,
+        editorMode: state.editorMode,
+        drawOutline,
+        drawTargetChar: state.drawTargetChar,
+        drawClearAfterApply: state.drawClearAfterApply,
       });
     };
     const unsub = useAppStore.subscribe((state, prev) => {
@@ -225,7 +238,11 @@ export default function App() {
         state.kerningOverrideManualByStyle === prev.kerningOverrideManualByStyle &&
         state.wordSpacingOverridesByStyle === prev.wordSpacingOverridesByStyle &&
         state.featureConfig === prev.featureConfig &&
-        state.kerningReviewed === prev.kerningReviewed
+        state.kerningReviewed === prev.kerningReviewed &&
+        state.editorMode === prev.editorMode &&
+        state.drawOutline === prev.drawOutline &&
+        state.drawTargetChar === prev.drawTargetChar &&
+        state.drawClearAfterApply === prev.drawClearAfterApply
       ) {
         return;
       }

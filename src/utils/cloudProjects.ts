@@ -325,6 +325,9 @@ export async function saveCloudProject(
 
   throwIfAborted(signal);
   onProgress?.({ percent: 5, label: "Menyiapkan data project…" });
+  // Yield a frame so the progress bar paints immediately before JSON serialization runs.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  throwIfAborted(signal);
 
   // Round-trip through the same serializer used for .fs files so the
   // stored JSON is byte-identical in shape to a downloaded project.

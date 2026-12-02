@@ -1,6 +1,8 @@
-import { familyWithoutDrawGlyph, withoutDrawGlyph } from "@/glyph/drawMode";
+import { familyWithoutDrawGlyph, normalizeDrawOutline, withoutDrawGlyph } from "@/glyph/drawMode";
 import type { ExportInfoDraft, FontInfo, FontMetrics } from "@/types/font";
+import type { GlyphOutline } from "@/types/geometry";
 import type { CustomFamily, FontStyle, GlyphFamily, GlyphMap } from "@/types/glyph";
+import type { EditorMode } from "@/types/glyphView";
 import type { KerningManualFlags, KerningPairs, KerningOverridesByStyle, KerningOverrideManualByStyle, WordSpacingOverridesByStyle } from "@/types/kerning";
 import type { GridShape } from "@/editor/gridGeometry";
 import type { BrushSettings } from "@/types/brush";
@@ -29,6 +31,10 @@ export interface ProjectSource {
   kerningReviewed?: Record<string, true>;
   exportInfo?: ExportInfoDraft;
   activeChar: string;
+  editorMode?: EditorMode;
+  drawOutline?: GlyphOutline;
+  drawTargetChar?: string | null;
+  drawClearAfterApply?: boolean;
   gridSize: number;
   gridShape?: GridShape;
   showGrid: boolean;
@@ -39,19 +45,24 @@ export interface ProjectSource {
 }
 
 export function createFontSeruProject(source: ProjectSource): FontSeruProject {
-  // JSON round-trip intentionally snapshots the current editable graph instead
-  // of retaining any Zustand references.
-  const project: FontSeruProject = {
+  // Store glyph/vector graphs are already immutable; building the envelope
+  // directly (instead of running a redundant JSON.stringify + JSON.parse pass
+  // before the caller's own serializer) avoids blocking the main thread twice
+  // on large or brush-heavy projects.
+  const cleanByStyle = source.glyphsByStyle ? familyWithoutDrawGlyph(source.glyphsByStyle) : undefined;
+  const cleanRegular = cleanByStyle?.regular ?? withoutDrawGlyph(source.glyphs);
+  const hasDrawInk = Boolean(source.drawOutline && source.drawOutline.objects.length > 0);
+  return {
     format: FONTSERU_PROJECT_FORMAT,
     version: FONTSERU_PROJECT_VERSION,
-    appVersion: "0.5.0",
+    appVersion: "0.9.13",
     savedAt: new Date().toISOString(),
     font: {
       name: source.fontName,
       info: source.fontInfo,
       metrics: source.metrics,
-      glyphs: withoutDrawGlyph(source.glyphs),
-      glyphsByStyle: source.glyphsByStyle ? familyWithoutDrawGlyph(source.glyphsByStyle) : undefined,
+      glyphs: cleanRegular,
+      glyphsByStyle: cleanByStyle,
       customFamilies: source.customFamilies,
       kerningPairs: source.kerningPairs,
       kerningManual: source.kerningManual,
@@ -65,6 +76,10 @@ export function createFontSeruProject(source: ProjectSource): FontSeruProject {
     editor: {
       activeChar: source.activeChar,
       fontStyle: source.fontStyle,
+      editorMode: source.editorMode && source.editorMode !== "single" ? source.editorMode : (hasDrawInk ? "single" : undefined),
+      drawOutline: hasDrawInk ? source.drawOutline : undefined,
+      drawTargetChar: source.drawTargetChar ?? undefined,
+      drawClearAfterApply: source.drawClearAfterApply === false ? false : undefined,
       gridSize: source.gridSize,
       gridShape: source.gridShape,
       showGrid: source.showGrid,
@@ -74,7 +89,6 @@ export function createFontSeruProject(source: ProjectSource): FontSeruProject {
       brush: source.brush,
     },
   };
-  return JSON.parse(JSON.stringify(project)) as FontSeruProject;
 }
 
 export function serializeFontSeruProject(project: FontSeruProject): string {
@@ -86,6 +100,9 @@ export function parseFontSeruProject(text: string): FontSeruProject {
   if (data.format !== FONTSERU_PROJECT_FORMAT) throw new Error("Not a FontSeru .fs project.");
   if (data.version !== 1) throw new Error(`Unsupported FontSeru project version: ${String(data.version)}`);
   if (!data.font || !data.editor) throw new Error("Incomplete FontSeru project.");
+  if ("drawOutline" in data.editor) {
+    data.editor.drawOutline = normalizeDrawOutline(data.editor.drawOutline);
+  }
   return data as FontSeruProject;
 }
 

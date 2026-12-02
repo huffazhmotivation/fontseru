@@ -5,7 +5,7 @@ import { useAppStore } from "@/glyph/store";
 import { useAuth } from "@/auth/AuthProvider";
 import { useExportUsage } from "@/hooks/useExportUsage";
 import type { FontInfo } from "@/types/font";
-import { withoutDrawGlyph } from "@/glyph/drawMode";
+import { resolveSnapshotDrawOutline, resolveSnapshotGlyphsByStyle, withoutDrawGlyph } from "@/glyph/drawMode";
 import { FONT_STYLES, fontStyleLabel, hasOutline, type CustomFamily, type FontStyle, type Glyph, type GlyphFamily } from "@/types/glyph";
 import {
   createFontSeruProject,
@@ -207,14 +207,17 @@ async function saveFontBlob(blob: Blob, filename: string, extension: SaveExportE
 }
 
 function snapshotFromStore() {
+  useAppStore.getState().flushLiveOutline();
   const s = useAppStore.getState();
+  const glyphsByStyle = resolveSnapshotGlyphsByStyle(s);
+  const drawOutline = resolveSnapshotDrawOutline(s);
   return createFontSeruProject({
     fontName: s.fontName,
     fontInfo: s.fontInfo,
     exportInfo: s.exportInfo,
     metrics: s.metrics,
-    glyphs: s.glyphsByStyle.regular,
-    glyphsByStyle: s.glyphsByStyle,
+    glyphs: glyphsByStyle.regular,
+    glyphsByStyle,
     fontStyle: s.fontStyle,
     customFamilies: s.customFamilies,
     kerningPairs: s.kerningPairs,
@@ -225,6 +228,10 @@ function snapshotFromStore() {
     featureConfig: s.featureConfig,
     kerningReviewed: s.kerningReviewed,
     activeChar: s.drawStash ? s.drawStash.activeChar : s.activeChar,
+    editorMode: s.editorMode,
+    drawOutline,
+    drawTargetChar: s.drawTargetChar,
+    drawClearAfterApply: s.drawClearAfterApply,
     gridSize: s.gridSize,
     gridShape: s.gridShape,
     showGrid: s.showGrid,
@@ -255,6 +262,10 @@ function hydrateProject(project: ReturnType<typeof parseFontSeruProject>, filena
     featureConfig: project.font.featureConfig,
     kerningReviewed: project.font.kerningReviewed ?? {},
     activeChar: project.editor.activeChar,
+    editorMode: project.editor.editorMode,
+    drawOutline: project.editor.drawOutline,
+    drawTargetChar: project.editor.drawTargetChar,
+    drawClearAfterApply: project.editor.drawClearAfterApply,
     gridSize: project.editor.gridSize,
     gridShape: project.editor.gridShape,
     showGrid: project.editor.showGrid,

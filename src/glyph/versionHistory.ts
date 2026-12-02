@@ -1,5 +1,5 @@
 import { useAppStore } from "./store";
-import { familyWithoutDrawGlyph } from "./drawMode";
+import { resolveSnapshotDrawOutline, resolveSnapshotGlyphsByStyle } from "./drawMode";
 
 /**
  * Riwayat versi: snapshot proyek yang tahan reload (undo hanya di memori dan
@@ -78,8 +78,9 @@ const partRange = (id: string) => IDBKeyRange.bound(`${id}\u0000`, `${id}\u0001`
 
 function captureData() {
   const s = useAppStore.getState();
-  // Drawing Mode scratch sketch must never be stored (same rule as autosave).
-  const family = familyWithoutDrawGlyph(s.glyphsByStyle as never) as typeof s.glyphsByStyle;
+  // Drawing Mode sketch is stored on `data.drawOutline` rather than inside `family`.
+  const family = resolveSnapshotGlyphsByStyle(s);
+  const drawOutline = resolveSnapshotDrawOutline(s);
   let glyphCount = 0;
   for (const g of Object.values(family.regular ?? {})) if (g.outline?.objects?.length) glyphCount++;
   return {
@@ -101,6 +102,10 @@ function captureData() {
       featureConfig: s.featureConfig,
       kerningReviewed: s.kerningReviewed,
       activeChar: s.drawStash ? s.drawStash.activeChar : s.activeChar,
+      editorMode: s.editorMode,
+      drawOutline: drawOutline.objects.length > 0 ? drawOutline : undefined,
+      drawTargetChar: s.drawTargetChar,
+      drawClearAfterApply: s.drawClearAfterApply,
     } as Record<string, unknown>,
   };
 }

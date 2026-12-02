@@ -1,6 +1,8 @@
 import type { BrushSettings } from "./brush";
 import type { ExportInfoDraft, FontInfo, FontMetrics } from "./font";
+import type { GlyphOutline } from "./geometry";
 import type { CustomFamily, FontStyle, GlyphFamily, GlyphMap } from "./glyph";
+import type { EditorMode } from "./glyphView";
 import type { KerningManualFlags, KerningPairs, KerningOverridesByStyle, KerningOverrideManualByStyle, WordSpacingOverridesByStyle } from "./kerning";
 import type { FeatureBuilderConfig } from "./opentypeFeatures";
 
@@ -44,6 +46,14 @@ export interface FontSeruProjectV1 {
   editor: {
     activeChar: string;
     fontStyle?: FontStyle;
+    /** Active canvas surface ("single" | "multi" | "draw") when saved. Optional for backward compatibility. */
+    editorMode?: EditorMode;
+    /** Free-canvas Drawing Mode artwork preserved across local and Cloud project saves without polluting font.glyphs. */
+    drawOutline?: GlyphOutline;
+    /** Target glyph selected in Drawing Mode, if any. */
+    drawTargetChar?: string | null;
+    /** "Auto-bersihkan" preference in Drawing Mode. */
+    drawClearAfterApply?: boolean;
     gridSize: number;
     gridShape?: "square" | "triangle" | "hexagon" | "octagon" | "circle" | "cross" | "diamond";
     showGrid: boolean;

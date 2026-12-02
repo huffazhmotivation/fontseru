@@ -75,7 +75,9 @@ function GlyphViewBarInner() {
     if (!sketch) return undefined;
     if (selectedObjectIds.length === 0) return sketch;
     const ids = new Set(selectedObjectIds);
-    return { ...sketch, outline: { objects: sketch.outline.objects.filter((o) => ids.has(o.id)) } };
+    const objects = sketch.outline.objects.filter((o) => ids.has(o.id));
+    if (objects.length === sketch.outline.objects.length) return sketch;
+    return { ...sketch, outline: { objects } };
   }, [sketch, selectedObjectIds]);
   const sendHasInk = !!sendGlyph && sendGlyph.outline.objects.length > 0;
   const hasSelection = selectedObjectIds.length > 0 && sendHasInk;
