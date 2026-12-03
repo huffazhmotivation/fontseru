@@ -17,8 +17,8 @@ import { findOverlappingObjectIds } from "./overlapDetect";
 import { brushOutlineContours } from "@/brushes/strokeToOutline";
 import { mergeOutlineBrushStrokes, peekObjectPath, prefetchObjectPaths } from "./glyphPaths";
 import { getOrderedChars } from "@/glyph/defaultGlyphs";
-import { sbActive, sbDown, sbHover, sbMove, sbReset, sbUp } from "./shapeBuilder/shapeBuilder";
-import { ShapeBuilderOverlay, ShapeBuilderBar } from "./shapeBuilder/ShapeBuilderOverlay";
+import { sbActive, sbDown, sbHover, sbMove, sbReset, sbUp } from "./shapeBuilderTool/shapeBuilder";
+import { ShapeBuilderOverlay } from "./shapeBuilderTool/ShapeBuilderOverlay";
 import { GhostGlyph } from "./GhostGlyph";
 import { familyGhostOrder, ghostCenterX as ghostCenterXFor, matchingFamilyGlyph } from "./ghostRef";
 import { CanvasRuler, RulerGuideLines, RULER_SIZE } from "./CanvasRuler";
@@ -1707,7 +1707,6 @@ export function GlyphCanvas() {
           />
         )}
       </svg>
-      {tool === "shapebuilder" && <ShapeBuilderBar />}
       <RecordingBadge />
       {ctxMenu && <CanvasContextMenu pos={ctxMenu} onClose={closeCtxMenu} />}
       {nodePopup && <NodeTypePopup popup={nodePopup} onClose={closeNodePopup} />}

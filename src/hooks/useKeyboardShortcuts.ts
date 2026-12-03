@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { sbClear, sbCommit, sbUndo } from "@/editor/shapeBuilder/shapeBuilder";
+import { sbClear, sbCommit, sbUndo } from "@/editor/shapeBuilderTool/shapeBuilder";
 import { useAppStore } from "@/glyph/store";
 import type { ToolId } from "@/types/tool";
 import { copyAndPublish, cutAndPublish, pasteSmart } from "@/lib/seruBridge";

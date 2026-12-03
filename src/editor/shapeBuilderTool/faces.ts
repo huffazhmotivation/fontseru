@@ -1,5 +1,5 @@
 /* Ported verbatim from DesignSeru (src/engine/faces.ts) — same Shape Builder engine.
-   Runs in a Y-down space; the FontSeru side flips Y in and out (see shapeBuilder/objects.ts). */
+   Runs in a Y-down space; the FontSeru side flips Y in and out. */
 /* Wilayah tertutup (face) dari persilangan banyak garis / bentuk — dasar Shape Builder mode objek.
    Alur: semua kurva dipotong di titik silang → graf planar (simpul + sisi bezier) → sisi buntu & jembatan dibuang →
    tiap wilayah ditelusuri lewat half-edge. Penggabungan wilayah = sisi bersama saling meniadakan, sisa sisi disambung jadi kontur

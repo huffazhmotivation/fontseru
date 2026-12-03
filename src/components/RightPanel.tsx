@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, PenLine, Minus, Highlighter, Feather, Pencil, Zap, Scissors, Trash2, Flame, Grid3x3, Lock, Unlock, ImagePlus, CircleDashed, Droplet, Triangle, Circle, Square, Sparkles, Bandage } from "lucide-react";
+import { Combine, Eraser, Undo2, ChevronDown, PenLine, Minus, Highlighter, Feather, Pencil, Zap, Scissors, Trash2, Flame, Grid3x3, Lock, Unlock, ImagePlus, CircleDashed, Droplet, Triangle, Circle, Square, Sparkles, Bandage } from "lucide-react";
 import type { ShapeKind } from "@/editor/shapeBuilder";
 import { useAppStore, type NodeRef, type GlyphMetricKey } from "@/glyph/store";
 import { GLYPH_GROUPS } from "@/glyph/defaultGlyphs";
@@ -18,6 +18,8 @@ import type { BrushType, OutlineCapStyle, PixelRenderMode } from "@/types/brush"
 import { GlyphThumbnail } from "./GlyphThumbnail";
 import { NumericInput } from "./NumericInput";
 import { InfoTip } from "./InfoTip";
+import { GridControls } from "./GridControls";
+import { sbClear, sbCommit, sbUndo, sbView, useShapeBuilderVersion } from "@/editor/shapeBuilderTool/shapeBuilder";
 import { effectiveWordSpacing } from "@/types/kerning";
 
 const NODE_TYPE_LABEL: Record<NodeType, string> = { corner: "Corner", smooth: "Smooth", symmetric: "Symmetric" };
@@ -99,6 +101,7 @@ export function RightPanel() {
   const showPenLine = tool === "pen";
   const showPencil = tool === "pencil";
   const showShape = tool === "shape";
+  const showShapeBuilder = tool === "shapebuilder";
 
   return (
     <div className="fm-rightpanel" data-testid="right-panel">
@@ -125,6 +128,8 @@ export function RightPanel() {
         <PencilPanel />
       ) : showShape ? (
         <ShapePanel />
+      ) : showShapeBuilder ? (
+        <ShapeBuilderPanel />
       ) : (
         <GlyphPanel char={activeChar} glyph={glyph} />
       )}
@@ -1076,6 +1081,65 @@ function ShapePanel() {
       </div>
       <InfoTip>
         Click-drag on the canvas to draw. Hold Shift to constrain to a square / circle / regular triangle. Stays on the Shape tool after releasing, so you can keep drawing more shapes in a row — switch to Select when you're ready to move/edit one.
+      </InfoTip>
+    </Section>
+  );
+}
+
+/**
+ * Shape Builder: what it is working on and its actions. The strokes are made
+ * on the canvas (grid cells or regions between the selected objects); here
+ * you pick the grid template, then build / undo / clear.
+ */
+function ShapeBuilderPanel() {
+  useShapeBuilderVersion();
+  const selected = useAppStore((s) => s.selectedObjectIds.length);
+  const v = sbView();
+  const grid = v.mode === "grid";
+  const warn = !grid && (v.notice === "too-big" || v.notice === "no-regions");
+  const hint = grid
+    ? v.count
+      ? "Sel yang terisi digabung jadi satu shape. Gores lagi untuk menambah, atau mulai dari sel terisi (atau tahan Alt) untuk menghapus."
+      : selected === 1
+        ? "Gores di atas grid untuk mengisi sel. Pilih 2 objek atau lebih dengan Select untuk memakai mode objek."
+        : "Gores di atas grid untuk mengisi sel. Mulai dari sel terisi, atau tahan Alt, untuk menghapus."
+    : v.notice === "loading"
+      ? "Menyiapkan wilayah…"
+      : v.notice === "too-big"
+        ? "Terlalu banyak kurva. Pilih lebih sedikit objek."
+        : v.notice === "no-regions"
+          ? "Objek terpilih tidak membentuk wilayah tertutup."
+          : v.count
+            ? "Wilayah terpilih digabung jadi satu shape baru di atas objek. Objek asal tetap ada."
+            : "Gores melintasi wilayah di antara objek untuk memilihnya. Alt = keluarkan dari pilihan.";
+  return (
+    <Section title="Shape Builder">
+      <div className="fm-sbp-status" data-testid="sb-panel">
+        <span className="fm-sbp-mode">{grid ? "Mode Grid" : "Mode Objek"}</span>
+        <span className={`fm-sbp-count ${v.count ? "has" : ""}`} data-testid="sb-count">
+          {v.count ? `${v.count} ${grid ? "sel" : "wilayah"}` : "kosong"}
+        </span>
+      </div>
+      <p className={`fm-sbp-hint ${warn ? "warn" : ""}`}>{hint}</p>
+      {grid && (
+        <div className="fm-field">
+          <label>Grid</label>
+          <GridControls testId="sb-panel-grid" />
+        </div>
+      )}
+      <button className="fm-action-btn accent" disabled={!v.count} onClick={() => sbCommit()} data-testid="sb-commit">
+        <Combine size={14} /> Buat shape
+      </button>
+      <div className="fm-sbp-row">
+        <button className="fm-action-btn" disabled={!v.canUndo} onClick={() => sbUndo()} data-testid="sb-undo" title="Urungkan goresan terakhir (⌘Z)">
+          <Undo2 size={14} /> Urungkan
+        </button>
+        <button className="fm-action-btn" disabled={!v.count} onClick={() => sbClear()} data-testid="sb-clear" title="Bersihkan (Esc)">
+          <Eraser size={14} /> Bersihkan
+        </button>
+      </div>
+      <InfoTip>
+        Enter = Buat shape · ⌘Z = urungkan goresan terakhir · Esc = bersihkan. Setelah shape dibuat, grid dikosongkan dan kamu bisa langsung membuat shape berikutnya.
       </InfoTip>
     </Section>
   );
