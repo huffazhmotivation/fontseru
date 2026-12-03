@@ -1,7 +1,7 @@
 {
   "name": "fontseru",
   "private": true,
-  "version": "0.9.13",
+  "version": "0.9.14",
   "type": "module",
   "description": "FontSeru — a modern, browser-based vector type & font design studio. Original clean editor UI with a professional Bézier engine.",
   "scripts": {
@@ -24,6 +24,7 @@
     "lucide-react": "^0.454.0",
     "mediabunny": "^1.55.7",
     "opentype.js": "^1.3.4",
+    "paper": "^0.12.18",
     "polygon-clipping": "^0.15.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

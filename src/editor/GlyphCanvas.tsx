@@ -17,6 +17,8 @@ import { findOverlappingObjectIds } from "./overlapDetect";
 import { brushOutlineContours } from "@/brushes/strokeToOutline";
 import { mergeOutlineBrushStrokes, peekObjectPath, prefetchObjectPaths } from "./glyphPaths";
 import { getOrderedChars } from "@/glyph/defaultGlyphs";
+import { sbActive, sbDown, sbHover, sbMove, sbReset, sbUp } from "./shapeBuilder/shapeBuilder";
+import { ShapeBuilderOverlay, ShapeBuilderBar } from "./shapeBuilder/ShapeBuilderOverlay";
 import { GhostGlyph } from "./GhostGlyph";
 import { familyGhostOrder, ghostCenterX as ghostCenterXFor, matchingFamilyGlyph } from "./ghostRef";
 import { CanvasRuler, RulerGuideLines, RULER_SIZE } from "./CanvasRuler";
@@ -122,6 +124,10 @@ export function GlyphCanvas() {
   const glyph = useAppStore((s) => s.glyphs[s.activeChar]);
   const liveOutline = useAppStore((s) => s.liveOutline);
   const activeChar = useAppStore((s) => s.activeChar);
+  // Shape Builder strokes belong to one glyph and one visit of the tool.
+  useEffect(() => {
+    sbReset();
+  }, [activeChar, tool]);
   // Get the textured brush strokes of the neighbouring glyphs outlined in the
   // background, so stepping with Tab / Prev / Next lands on ready paths.
   useEffect(() => {
@@ -512,6 +518,7 @@ export function GlyphCanvas() {
         });
         return;
       }
+      if (tool === "shapebuilder") return sbActive() ? sbMove(p, hitScale) : sbHover(p);
       if (tool === "brush") return isNodeBrush ? brushNodeTool.pointerMove(p) : brushTool.pointerMove(p, sample);
       if (tool === "pencil") return pencilTool.pointerMove(p);
       if (tool === "select") return selectTool.pointerMove(p, sample.shiftKey, sample.pointerType, sample.metaKey);
@@ -650,12 +657,13 @@ export function GlyphCanvas() {
       }
       segHoverStore.set(null);
       if (tool === "zoom") return applyZoomAt(zoom * (e.shiftKey ? 0.8 : 1.25), e.clientX, e.clientY);
+      if (tool === "shapebuilder") return sbDown(p, e.altKey, hitScale);
       if (tool === "brush") return isNodeBrush ? brushNodeTool.pointerDown(p) : brushTool.pointerDown(p, e);
       if (tool === "pencil") return pencilTool.pointerDown(p);
       if (tool === "select") return selectTool.pointerDown(p, e.shiftKey, e.metaKey || e.ctrlKey || (drawMode && e.altKey));
       editor.pointerDown(p, e.shiftKey, e.altKey, e.metaKey || e.ctrlKey);
     },
-    [getFontPoint, tool, editor, brushTool, brushNodeTool, isNodeBrush, pencilTool, selectTool, pan, zoom, applyZoomAt, usingHandPan, sketchGestures, flushPointerMove, longPress, segHoverStore]
+    [getFontPoint, tool, editor, brushTool, brushNodeTool, isNodeBrush, pencilTool, selectTool, pan, zoom, applyZoomAt, usingHandPan, sketchGestures, flushPointerMove, longPress, segHoverStore, hitScale]
   );
 
   const onPointerMove = useCallback((e: ReactPointerEvent<SVGSVGElement>) => {
@@ -678,6 +686,7 @@ export function GlyphCanvas() {
     flushPointerMove();
     sketchGestures.handlePointerUp(e);
     panDragRef.current = null;
+    if (tool === "shapebuilder") return sbUp();
     if (tool === "brush") return isNodeBrush ? brushNodeTool.pointerUp() : brushTool.pointerUp();
     if (tool === "pencil") return pencilTool.pointerUp();
     if (tool === "select") return selectTool.pointerUp();
@@ -807,6 +816,7 @@ export function GlyphCanvas() {
     pointerMoveRafRef.current = null;
     pendingPointerMoveRef.current = null;
     panDragRef.current = null;
+    if (tool === "shapebuilder") return sbUp();
     if (tool === "brush") return isNodeBrush ? brushNodeTool.endDrag() : brushTool.cancel();
     if (tool === "pencil") return pencilTool.cancel();
     if (tool === "select") return selectTool.cancel();
@@ -1138,7 +1148,7 @@ export function GlyphCanvas() {
     isNodeBrush ? "cursor-pen"
     : tool === "pen" ? "cursor-pen"
     : tool === "node" ? "cursor-node"
-    : tool === "shape" ? "cursor-shape"
+    : tool === "shape" || tool === "shapebuilder" ? "cursor-shape"
     : tool === "hand" ? "cursor-hand"
     : tool === "zoom" ? "cursor-zoom"
     : tool === "brush" ? "cursor-brush"
@@ -1300,7 +1310,7 @@ export function GlyphCanvas() {
           </g>
         )}
 
-        {showGrid && (
+        {(showGrid || tool === "shapebuilder") && (
           <GridLayer shape={gridShape} size={gridSize} sc={sc} ascender={ascender} vbX={vbX} vbY={vbY} vbW={vbW} vbH={vbH} />
         )}
 
@@ -1506,6 +1516,8 @@ export function GlyphCanvas() {
           transformMatrix={transformedRender?.matrix}
         />
 
+        {tool === "shapebuilder" && <ShapeBuilderOverlay ascender={ascender} />}
+
         {/* Brush silhouette preview (true nib/taper outline) */}
         <BrushStrokePreview store={brushTool.previewStore} ascender={ascender} size={brush.size} cap={brushCap} />
 
@@ -1695,6 +1707,7 @@ export function GlyphCanvas() {
           />
         )}
       </svg>
+      {tool === "shapebuilder" && <ShapeBuilderBar />}
       <RecordingBadge />
       {ctxMenu && <CanvasContextMenu pos={ctxMenu} onClose={closeCtxMenu} />}
       {nodePopup && <NodeTypePopup popup={nodePopup} onClose={closeNodePopup} />}

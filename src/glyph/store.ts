@@ -1455,6 +1455,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       });
     },
     setTool: (tool) => {
+      // Shape Builder draws on the single-glyph canvas (its grid and regions
+      // live there), so picking it from Multi mode opens that glyph in Single.
+      if (tool === "shapebuilder" && get().editorMode === "multi") get().setEditorMode("single");
       finalizeLive();
       set((s) => ({
         tool,
@@ -1465,7 +1468,8 @@ export const useAppStore = create<AppState>()((set, get) => {
         // Node tool knows which object's nodes should be active. Any other
         // tool (pen/shape/brush/...) still clears it, since those tools
         // don't have a notion of "the active object's nodes".
-        selectedObjectIds: tool === "select" || tool === "node" ? s.selectedObjectIds : [],
+        // Shape Builder works on the selected objects (object mode), so it keeps them too.
+        selectedObjectIds: tool === "select" || tool === "node" || tool === "shapebuilder" ? s.selectedObjectIds : [],
       }));
     },
     setPenMode: (mode) => set({ penMode: mode }),

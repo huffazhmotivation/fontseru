@@ -19,7 +19,9 @@
  *   - diamond   "Belah Ketupat": lattice of 45° lines; each cell is a
  *               rhombus (square turned 45°) whose diagonals are `size` long
  */
-export type GridShape = "square" | "triangle" | "hexagon" | "octagon" | "circle" | "cross" | "diamond";
+export type GridShape =
+  | "square" | "triangle" | "hexagon" | "octagon" | "circle" | "cross" | "diamond"
+  | "gap" | "brick" | "cube" | "slash" | "roundel";
 
 export const GRID_SHAPES: ReadonlyArray<{ id: GridShape; label: string }> = [
   { id: "square", label: "Kotak" },
@@ -29,13 +31,18 @@ export const GRID_SHAPES: ReadonlyArray<{ id: GridShape; label: string }> = [
   { id: "circle", label: "Lingkaran" },
   { id: "cross", label: "Isometrik" },
   { id: "diamond", label: "Belah Ketupat" },
+  { id: "gap", label: "Kotak Berjarak" },
+  { id: "brick", label: "Bata" },
+  { id: "cube", label: "Kubus 3D" },
+  { id: "slash", label: "Segitiga Siku" },
+  { id: "roundel", label: "Lingkaran Pecah" },
 ];
 
 export const GRID_SIZE_MIN = 2;
 export const GRID_SIZE_MAX = 400;
 
 export function normalizeGridShape(v: unknown): GridShape {
-  return v === "triangle" || v === "hexagon" || v === "octagon" || v === "circle" || v === "cross" || v === "diamond" ? v : "square";
+  return GRID_SHAPES.some((g) => g.id === v) ? (v as GridShape) : "square";
 }
 
 const SQRT3 = Math.sqrt(3);
@@ -121,6 +128,61 @@ export function gridPatternSpec(shape: GridShape, size: number): GridPatternSpec
           `L0 ${n(g - c)}V${n(c)}Z`,
       };
     }
+    case "gap": {
+      // double lines: big squares, gap lanes and the small squares where
+      // lanes cross (all paintable), like DesignSeru's "Kotak berjarak"
+      const m = gapMargin(g);
+      return {
+        width: g,
+        height: g,
+        d: `M0 ${n(m)}H${n(g)}M0 ${n(g - m)}H${n(g)}M${n(m)} 0V${n(g)}M${n(g - m)} 0V${n(g)}`,
+      };
+    }
+    case "brick":
+      // running bond: bricks 2g × g, every other row shifted by g
+      return {
+        width: 2 * g,
+        height: 2 * g,
+        d: `M0 0H${n(2 * g)}M0 ${n(g)}H${n(2 * g)}M0 ${n(2 * g)}H${n(2 * g)}M0 0V${n(g)}M${n(2 * g)} 0V${n(g)}M${n(g)} ${n(g)}V${n(2 * g)}`,
+      };
+    case "cube": {
+      // hexagon grid (same as "hexagon") with every hexagon split into three
+      // rhombi by a "Y" from its centre → tumbling blocks
+      const a = g / SQRT3;
+      const h = 3 * a;
+      const hex = gridPatternSpec("hexagon", g).d;
+      const ys = (cx: number, cy: number) =>
+        [30, 150, 270]
+          .map((deg) => {
+            const t = (deg * Math.PI) / 180;
+            return `M${n(cx)} ${n(cy)}L${n(cx + a * Math.cos(t))} ${n(cy + a * Math.sin(t))}`;
+          })
+          .join("");
+      return {
+        width: g,
+        height: h,
+        d: hex + ys(g / 2, a) + ys(0, 2.5 * a) + ys(g, 2.5 * a) + ys(0, -0.5 * a) + ys(g, -0.5 * a) + ys(g / 2, 4 * a),
+      };
+    }
+    case "slash":
+      // squares split by one diagonal → right triangles (45° block letters)
+      return {
+        width: g,
+        height: g,
+        d: `M0 0H${n(g)}M0 ${n(g)}H${n(g)}M0 0V${n(g)}M${n(g)} 0V${n(g)}M0 0L${n(g)} ${n(g)}`,
+      };
+    case "roundel": {
+      // each square: its inscribed circle split into 4 quarter wedges, plus the
+      // 4 curved corner pieces around it (rounded geometric lettering)
+      const r = g / 2;
+      return {
+        width: g,
+        height: g,
+        d:
+          `M0 0H${n(g)}M0 ${n(g)}H${n(g)}M0 0V${n(g)}M${n(g)} 0V${n(g)}M0 ${n(r)}H${n(g)}M${n(r)} 0V${n(g)}` +
+          `M0 ${n(r)}A${n(r)} ${n(r)} 0 1 0 ${n(g)} ${n(r)}A${n(r)} ${n(r)} 0 1 0 0 ${n(r)}Z`,
+      };
+    }
     default:
       return {
         width: g,
@@ -128,6 +190,12 @@ export function gridPatternSpec(shape: GridShape, size: number): GridPatternSpec
         d: `M0 0H${n(g)}M0 ${n(g)}H${n(g)}M0 0V${n(g)}M${n(g)} 0V${n(g)}`,
       };
   }
+}
+
+/** "Kotak Berjarak": lane half-width = 10% of the pitch (squares are 80%). */
+export const GAP_FILL = 0.8;
+function gapMargin(g: number): number {
+  return ((1 - GAP_FILL) / 2) * g;
 }
 
 /** Length cut off each octagon corner: a = p·(2−√2)/2 for flat-to-flat width p. */
@@ -153,6 +221,16 @@ export function gridCellAt(shape: GridShape, size: number, p: Pt): GridCell {
       return crossCell(size, p);
     case "diamond":
       return diamondCell(size, p);
+    case "gap":
+      return gapCell(size, p);
+    case "brick":
+      return brickCell(size, p);
+    case "cube":
+      return cubeCell(size, p);
+    case "slash":
+      return slashCell(size, p);
+    case "roundel":
+      return roundelCell(size, p);
     default:
       return squareCell(size, Math.floor(p.x / size), Math.floor(p.y / size));
   }
@@ -354,4 +432,101 @@ export function gridCellsAlong(shape: GridShape, size: number, pts: ReadonlyArra
     }
   }
   return out;
+}
+
+/* ---- new lattices (DesignSeru-style templates) ---- */
+
+const centroid = (poly: Pt[]): Pt => {
+  let x = 0, y = 0;
+  for (const q of poly) { x += q.x; y += q.y; }
+  return { x: x / poly.length, y: y / poly.length };
+};
+const rectPoly = (x0: number, y0: number, x1: number, y1: number): Pt[] => [
+  { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 },
+];
+
+// Gap lattice: index 2k = the big square of pitch k, 2k+1 = the lane after it.
+function gapIndex(v: number, g: number): number {
+  const m = gapMargin(g);
+  const u = v - m;
+  const k = Math.floor(u / g);
+  return 2 * k + (u - k * g < g - 2 * m ? 0 : 1);
+}
+function gapSpan(i: number, g: number): [number, number] {
+  const m = gapMargin(g);
+  const k = Math.floor(i / 2);
+  return i % 2 === 0 ? [k * g + m, (k + 1) * g - m] : [(k + 1) * g - m, (k + 1) * g + m];
+}
+function gapCell(g: number, p: Pt): GridCell {
+  const ix = gapIndex(p.x, g);
+  const iy = gapIndex(p.y, g);
+  const [x0, x1] = gapSpan(ix, g);
+  const [y0, y1] = gapSpan(iy, g);
+  const polygon = rectPoly(x0, y0, x1, y1);
+  return { key: `g${ix},${iy}`, center: centroid(polygon), polygon };
+}
+
+function brickCell(g: number, p: Pt): GridCell {
+  const j = Math.floor(p.y / g);
+  const off = ((j % 2) + 2) % 2 ? g : 0;
+  const i = Math.floor((p.x - off) / (2 * g));
+  const x0 = i * 2 * g + off;
+  const polygon = rectPoly(x0, j * g, x0 + 2 * g, (j + 1) * g);
+  return { key: `b${i},${j}`, center: centroid(polygon), polygon };
+}
+
+function cubeCell(g: number, p: Pt): GridCell {
+  const hex = hexagonCell(g, p);
+  const c = hex.center;
+  const a = g / SQRT3;
+  const v = (deg: number): Pt => {
+    const t = (deg * Math.PI) / 180;
+    return { x: c.x + a * Math.cos(t), y: c.y + a * Math.sin(t) };
+  };
+  // spokes at 30°, 150°, 270° → rhombi around the vertices at 90°, 210°, 330°
+  let ang = (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI;
+  if (ang < 30) ang += 360;
+  const k = ang < 150 ? 0 : ang < 270 ? 1 : 2;
+  const start = 30 + k * 120;
+  const polygon = [c, v(start), v(start + 60), v(start + 120)];
+  return { key: `${hex.key}:${k}`, center: centroid(polygon), polygon };
+}
+
+function slashCell(g: number, p: Pt): GridCell {
+  const cx = Math.floor(p.x / g);
+  const cy = Math.floor(p.y / g);
+  const x0 = cx * g, y0 = cy * g;
+  const c0 = { x: x0, y: y0 }, c1 = { x: x0 + g, y: y0 }, c2 = { x: x0 + g, y: y0 + g }, c3 = { x: x0, y: y0 + g };
+  const lower = p.x - x0 >= p.y - y0;
+  const polygon = lower ? [c0, c1, c2] : [c0, c2, c3];
+  return { key: `l${cx},${cy},${lower ? 0 : 1}`, center: centroid(polygon), polygon };
+}
+
+/** Points along a quarter arc (centre c, radius r) from angle a0 to a1 (radians), ends included. */
+const ARC_STEPS = 16;
+function arcPts(c: Pt, r: number, a0: number, a1: number): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i <= ARC_STEPS; i++) {
+    const t = a0 + ((a1 - a0) * i) / ARC_STEPS;
+    // round so the wedge and the corner piece share bit-identical arc points
+    out.push({ x: +(c.x + r * Math.cos(t)).toFixed(6), y: +(c.y + r * Math.sin(t)).toFixed(6) });
+  }
+  return out;
+}
+function roundelCell(g: number, p: Pt): GridCell {
+  const ix = Math.floor(p.x / g);
+  const iy = Math.floor(p.y / g);
+  const r = g / 2;
+  const c = { x: ix * g + r, y: iy * g + r };
+  const qx = p.x >= c.x ? 1 : 0;
+  const qy = p.y >= c.y ? 1 : 0;
+  // quadrant angles (Y-up): q(1,1) 0..90°, q(0,1) 90..180°, q(0,0) 180..270°, q(1,0) 270..360°
+  const base = qx && qy ? 0 : !qx && qy ? 90 : !qx && !qy ? 180 : 270;
+  const a0 = (base * Math.PI) / 180;
+  const a1 = ((base + 90) * Math.PI) / 180;
+  const arc = arcPts(c, r, a0, a1);
+  const inside = Math.hypot(p.x - c.x, p.y - c.y) <= r;
+  const corner = { x: c.x + (qx ? r : -r), y: c.y + (qy ? r : -r) };
+  const polygon = inside ? [c, ...arc] : [corner, ...arc.slice().reverse()];
+  return { key: `o${ix},${iy},${qx}${qy},${inside ? 0 : 1}`, center: centroid(polygon), polygon };
 }

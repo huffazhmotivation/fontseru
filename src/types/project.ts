@@ -55,7 +55,7 @@ export interface FontSeruProjectV1 {
     /** "Auto-bersihkan" preference in Drawing Mode. */
     drawClearAfterApply?: boolean;
     gridSize: number;
-    gridShape?: "square" | "triangle" | "hexagon" | "octagon" | "circle" | "cross" | "diamond";
+    gridShape?: import("@/editor/gridGeometry").GridShape;
     showGrid: boolean;
     showGuides: boolean;
     /** Optional so older .fs files without this field still open fine. */

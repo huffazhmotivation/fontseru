@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { MousePointer2, Paintbrush, Spline, PenTool, Pencil, Hand, ZoomIn, Image, Lock, Shapes, Square, Circle, Triangle } from "lucide-react";
+import { MousePointer2, Paintbrush, Spline, PenTool, Pencil, Hand, ZoomIn, Image, Lock, Shapes, Square, Circle, Triangle, Combine } from "lucide-react";
 import { useAppStore } from "@/glyph/store";
 import { useAuth } from "@/auth/AuthProvider";
 import type { ToolConfig } from "@/types/tool";
@@ -20,6 +20,7 @@ const GROUPS: ToolConfig[][] = [
     { id: "pen", label: "Pen", key: "P", phase: 2 },
     { id: "pencil", label: "Pencil", key: "Y", phase: 2 },
     { id: "brush", label: "Brush", key: "B", phase: 3 },
+    { id: "shapebuilder", label: "Shape Builder", key: "M", phase: 1 },
   ],
   [
     { id: "zoom", label: "Zoom", key: "Z", phase: 1 },
@@ -36,6 +37,7 @@ const ICONS = {
   hand: Hand,
   zoom: ZoomIn,
   trace: Image,
+  shapebuilder: Combine,
 } as const;
 
 const CURRENT_PHASE = 3;

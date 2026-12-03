@@ -97,7 +97,7 @@ export function BottomBar() {
           tablet/phone screen widths with no horizontal scrolling and no
           wrapping to extra rows. */}
       <button className={`fm-bottombar-more-hide ${showGrid ? "on" : ""}`} onClick={toggleGrid} data-testid="toggle-grid"><Grid3x3 size={13} /> Grid</button>
-      {showGrid && <GridControls className="fm-bottombar-more-hide" testId="grid-size-field" />}
+      {(showGrid || tool === "shapebuilder") && <GridControls className="fm-bottombar-more-hide" testId="grid-size-field" />}
       <button className={`fm-bottombar-more-hide ${showRuler ? "on" : ""}`} onClick={toggleRuler} data-testid="toggle-ruler" title="Tampilkan/sembunyikan ruler. Drag dari ruler untuk bikin guide garis putus-putus."><Ruler size={13} /> Ruler</button>
       {!drawMode && <button className={`fm-bottombar-more-hide ${showGuides ? "on" : ""}`} onClick={toggleGuides} data-testid="toggle-guides"><AlignCenter size={13} /> Guides</button>}
       {!drawMode && <button className={`fm-bottombar-more-hide ${ghost.enabled ? "on" : ""}`} onClick={() => setGhost({ enabled: !ghost.enabled })} data-testid="toggle-ghost"><Ghost size={13} /> Ghost</button>}
@@ -178,7 +178,7 @@ export function BottomBar() {
               <button className={showGrid ? "on" : ""} onClick={toggleGrid}>
                 <Grid3x3 size={14} /> Grid
               </button>
-              {showGrid && <GridControls style={{ padding: "2px 9px" }} />}
+              {(showGrid || tool === "shapebuilder") && <GridControls style={{ padding: "2px 9px" }} />}
               <button className={showRuler ? "on" : ""} onClick={toggleRuler} title="Tampilkan/sembunyikan ruler. Drag dari ruler untuk bikin guide garis putus-putus.">
                 <Ruler size={14} /> Ruler
               </button>

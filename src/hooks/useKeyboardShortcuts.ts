@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { sbClear, sbCommit, sbUndo } from "@/editor/shapeBuilder/shapeBuilder";
 import { useAppStore } from "@/glyph/store";
 import type { ToolId } from "@/types/tool";
 import { copyAndPublish, cutAndPublish, pasteSmart } from "@/lib/seruBridge";
@@ -6,7 +7,7 @@ import { getOrderedChars } from "@/glyph/defaultGlyphs";
 import { DRAW_CHAR } from "@/glyph/drawMode";
 
 const KEY_TO_TOOL: Record<string, ToolId> = {
-  v: "select", p: "pen", y: "pencil", b: "brush", n: "node", h: "hand", z: "zoom",
+  v: "select", p: "pen", y: "pencil", b: "brush", n: "node", h: "hand", z: "zoom", m: "shapebuilder",
 };
 
 /**
@@ -131,6 +132,14 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         stepGlyph(e.shiftKey ? -1 : 1);
         return;
+      }
+
+      // Shape Builder: ⌘Z first takes back the last stroke (until a shape is
+      // made), Enter builds the shape, Esc clears the strokes.
+      if (s.tool === "shapebuilder") {
+        if (mod && !e.shiftKey && e.key.toLowerCase() === "z" && sbUndo()) { e.preventDefault(); return; }
+        if (!mod && e.key === "Enter") { e.preventDefault(); sbCommit(); return; }
+        if (!mod && e.key === "Escape") { sbClear(); return; }
       }
 
       if (mod) {

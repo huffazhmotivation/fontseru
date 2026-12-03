@@ -9,7 +9,8 @@ export type ToolId =
   | "shape"
   | "import"
   | "hand"
-  | "zoom";
+  | "zoom"
+  | "shapebuilder";
 
 export interface ToolConfig {
   id: ToolId;
